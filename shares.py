@@ -32,11 +32,13 @@ class Portfolio:
 
     def historical_price(self):
         """
-        Precio histórico de un activo o activos.
-        El output es un diccionario anidado, donde la clave es el activo y el 
-        valor es otro diccionario cuya clave es el día y el valor es el precio.
+        Precio histórico de cierre de un activo o activos.
+        El resultado es un DataFrame con las fechas como índice y una columna por activo.
+        Yahoo Finance devuelve las columnas ordenadas alfabéticamente, no en el orden
+        en que se escribieron los activos: el orden de las columnas es el que siguen
+        los retornos, la matriz de covarianza y los pesos.
 
-        retorna {activo: {fecha:precio}}                
+        retorna DataFrame(fecha x activo)
         """
         start_date, end_date = self.date_range()
         df_asset = yf.download(self.my_portfolio, start=start_date, end=end_date)
@@ -44,8 +46,8 @@ class Portfolio:
         df_asset = df_asset[['Close']]
         if header_levels > 1: # dataframe con múltiples niveles
             df_asset = df_asset.droplevel(level=0, axis=1)
-        else:
-            df_asset = df_asset.rename(columns={'Close':self.symbol})
+        else: # un solo activo y columnas de un nivel (versiones antiguas de yfinance)
+            df_asset = df_asset.rename(columns={'Close':self.my_portfolio.strip()})
         return df_asset
     
     def portfolio_return(self, weights):
@@ -83,16 +85,15 @@ class Portfolio:
         """
         Calcular las pendientes para cada columna del DataFrame con respecto a la Serie.
         En el eje x está la variación de precios (retornos) del mercado, mientras que el eje y
-        está la variación de precios de una empresa.
+        está la variación de precios de una empresa. Los retornos se emparejan por fecha y
+        se descartan los días en que falta alguno de los dos.
         """
-        self.benchmark = Portfolio(benchmark_symbol, self.years) # CFMITNIPSA.SN puede ser un benchmark alternativo para el IPSA
-        share_returns = self.returns[1:] # eliminamos nan
+        self.benchmark = Portfolio(benchmark_symbol, self.years, self.risk_free_rate) # CFMITNIPSA.SN puede ser un benchmark alternativo para el IPSA
+        market_returns = self.benchmark.returns.iloc[:, 0]
         betas = {}
-        y = self.benchmark.returns.values[1:]
-        for header, column in share_returns.items():
-            x = column.values
-            beta = self._beta_linreg(x,y)
-            betas[header] = beta
+        for header, share_returns in self.returns.items():
+            pair = pd.concat([market_returns, share_returns], axis=1, keys=['market', 'share']).dropna()
+            betas[header] = self._beta_linreg(pair['market'].values, pair['share'].values)
         return pd.Series(betas)
     
     def _beta_linreg(self, x, y)->float:
@@ -113,6 +114,8 @@ class EfficientFrontier:
         self.risk_free_rate = risk_free_rate
         self.number_of_portfolios = number_of_portfolios
         self.portfolio = Portfolio(my_portfolio, self.years, self.risk_free_rate)
+        if len(self.portfolio.mean_return) < 2:
+            raise ValueError('La frontera eficiente necesita al menos dos activos.')
         self.efficient_risks, self.efficient_returns, self.optimized_weights, \
             self.max_sharpe_rate_opt, self.min_risk_opt = self.efficient_portfolios()
         self.minRisk_return = self.portfolio.portfolio_return(self.min_risk_opt.x)
@@ -123,16 +126,23 @@ class EfficientFrontier:
     def efficient_portfolios(self):
         max_sharpe_rate_opt = self.portfolio.optimize(self.portfolio.negative_sharpe_rate)
         min_risk_opt = self.portfolio.optimize(self.portfolio.portfolio_risk)
-        target_returns = np.linspace(min_risk_opt.fun, max_sharpe_rate_opt.fun, self.number_of_portfolios)
+        # La frontera va desde el retorno del portafolio de mínimo riesgo hasta el retorno del mejor
+        # activo, que es el máximo alcanzable sin ventas en corto (pesos entre 0 y 1).
+        min_risk_return = self.portfolio.portfolio_return(min_risk_opt.x)
+        max_return = self.portfolio.mean_return.max() * 252
+        target_returns = np.linspace(min_risk_return, max_return, self.number_of_portfolios)
+        asset_names = list(self.portfolio.mean_return.index) # el orden de los pesos es el de las columnas de precios
         efficient_risks, efficient_returns, efficient_weights = [], [], []
         for target in target_returns:
             optimized_portfolio= self.portfolio.optimize(self.portfolio.portfolio_risk, target)
+            if not optimized_portfolio.success:
+                continue
             optimized_weights = optimized_portfolio.x
             optimized_portfolio_risk = self.portfolio.portfolio_risk(optimized_weights)
             optimized_portfolio_return = self.portfolio.portfolio_return(optimized_weights)
             efficient_risks.append(optimized_portfolio_risk)
             efficient_returns.append(optimized_portfolio_return)
-            efficient_weights.append({asset_name:weight for asset_name, weight in zip(self.my_portfolio.split(), optimized_weights)})
+            efficient_weights.append({asset_name:weight for asset_name, weight in zip(asset_names, optimized_weights)})
         return efficient_risks, efficient_returns, efficient_weights, max_sharpe_rate_opt, min_risk_opt
     
     def efficient_portfolio_df(self):
@@ -149,7 +159,7 @@ class EfficientFrontier:
     def efficient_frontier_keypoints_df(self):
         max_sharpe_rate_row = list(self.max_sharpe_rate_opt.x) + [self.maxSR_return, self.maxSR_risk]
         min_risk_row = list(self.min_risk_opt.x) + [self.minRisk_return, self.minRisk_risk]
-        columns = self.my_portfolio.split() + ['Retorno', 'Riesgo']
+        columns = list(self.portfolio.mean_return.index) + ['Retorno', 'Riesgo']
         df = pd.DataFrame([max_sharpe_rate_row, min_risk_row], columns=columns)
         df = df.mul(100).round(2).drop_duplicates()
         df['Optimización'] = ['Max Sharpe', 'Min Riesgo']
@@ -177,10 +187,10 @@ class EfficientFrontier:
                  linewidth=3.0)
         
     def plot_assets(self):
-        asset_prices = self.portfolio.asset_prices
+        asset_prices = self.portfolio.asset_prices.copy() # copia: no se agrega la columna auxiliar a la tabla original
         asset_prices['index'] = range(asset_prices.shape[0])
         years_to_days = asset_prices.shape[0] // self.years
-        asset_prices = asset_prices[asset_prices['index'] % years_to_days == 0]
+        asset_prices = asset_prices[asset_prices['index'] % years_to_days == 0].drop(columns='index')
         returns = asset_prices.pct_change()
         mean_return = returns.mean()
         std_return = returns.std()
