@@ -11,7 +11,7 @@ Sirve para acciones, ETF, criptomonedas o cualquier activo que tenga un nemotéc
 3. Optimiza los pesos con SLSQP (`scipy.optimize`):
    - portafolio de **máximo ratio de Sharpe**,
    - portafolio de **mínimo riesgo**,
-   - portafolios de mínimo riesgo para distintos niveles de retorno, que forman la frontera eficiente.
+   - portafolios de mínimo riesgo para retornos que van desde el del portafolio de mínimo riesgo hasta el del mejor activo, que forman la frontera eficiente.
 4. Aplica dos restricciones: los pesos suman 1 (100 %) y cada peso está entre 0 y 1, es decir, sin ventas en corto.
 5. Entrega una tabla con los pesos de los dos portafolios clave y un gráfico de la frontera.
 
@@ -19,7 +19,7 @@ Sirve para acciones, ETF, criptomonedas o cualquier activo que tenga un nemotéc
 
 | Archivo | Descripción |
 |---|---|
-| `shares.py` | Código: la clase `Portfolio` (retorno, riesgo y Sharpe) y la clase `EfficientFrontier` (optimización y gráficos). |
+| `shares.py` | Código: la clase `Portfolio` (retorno, riesgo, Sharpe y beta) y la clase `EfficientFrontier` (optimización y gráficos). |
 | `markowitz.md` | Explicación del modelo, de la implementación y de un ejemplo, paso a paso. |
 
 ## Requisitos
@@ -57,22 +57,17 @@ Los parámetros de `EfficientFrontier` son:
 | `my_portfolio` | Nemotécnicos de Yahoo Finance separados por un espacio. |
 | `years` | Años de historia que se descargan. |
 | `risk_free_rate` | Tasa libre de riesgo anual que se usa en el ratio de Sharpe. |
-| `number_of_portfolios` | Cantidad de puntos que se calculan sobre la frontera. |
+| `number_of_portfolios` | Cantidad de puntos que se calculan sobre la frontera. Si el optimizador no converge en alguno, ese punto se omite. |
 
-Se necesitan **dos o más activos**. Para buscar un nemotécnico, usa el buscador de [Yahoo Finance](https://finance.yahoo.com/). Algunos ejemplos son `COLBUN.SN` (acción chilena), `AAPL` (acción de EE. UU.) y `BTC-USD` (criptomoneda).
+La frontera necesita **dos o más activos**; con uno solo lanza un error. Para buscar un nemotécnico, usa el buscador de [Yahoo Finance](https://finance.yahoo.com/). Algunos ejemplos son `COLBUN.SN` (acción chilena), `AAPL` (acción de EE. UU.) y `BTC-USD` (criptomoneda).
+
+El orden en que escribes los nemotécnicos no importa: Yahoo Finance entrega los precios ordenados alfabéticamente y las tablas de pesos siguen ese orden.
 
 ## Resultado
 
-El programa imprime una tabla con un portafolio por fila, en porcentajes, y abre el gráfico de la frontera eficiente. Los dos puntos clave se marcan con estrellas: verde para el mínimo riesgo y roja para el máximo Sharpe.
+El programa imprime una tabla con un portafolio por fila, en porcentajes, con una columna por activo (en orden alfabético) y las columnas `Retorno`, `Riesgo` y `Optimización`. La fila `Max Sharpe` es el portafolio de máximo ratio de Sharpe y la fila `Min Riesgo` es el de mínima volatilidad. Después abre el gráfico de la frontera eficiente, donde esos dos puntos se marcan con estrellas: roja para el máximo Sharpe y verde para el mínimo riesgo. Los activos individuales aparecen como puntos azules.
 
-Ejemplo del análisis incluido (Colbún, Aguas Andinas y AFP Habitat, 5 años, tasa libre de riesgo 0), tal como aparece en `markowitz.md`:
-
-| COLBUN.SN | AGUAS-A.SN | HABITAT.SN | Retorno | Riesgo | Optimización |
-|-----------|------------|------------|---------|--------|--------------|
-| 0.00      | 52.18      | 47.82      | 5.30    | 27.64  | Max Sharpe   |
-| 30.74     | 21.40      | 47.86      | 3.65    | 24.24  | Min Riesgo   |
-
-Los resultados dependen de la fecha en que se ejecuta, porque la ventana de 5 años termina hoy.
+Los valores dependen de la fecha en que se ejecuta, porque la ventana de años termina hoy.
 
 ## Métodos principales
 
@@ -81,6 +76,7 @@ Los resultados dependen de la fecha en que se ejecuta, porque la ventana de 5 a�
 - `portfolio_risk(weights)`: volatilidad anualizada.
 - `negative_sharpe_rate(weights)`: función objetivo para maximizar el Sharpe.
 - `optimize(objective_function, target_return=None)`: minimiza la función objetivo con las restricciones anteriores.
+- `calculate_beta(benchmark_symbol)`: beta de cada activo respecto de un benchmark, a partir de los retornos diarios emparejados por fecha.
 
 **`EfficientFrontier`**
 - `efficient_frontier_keypoints_df()`: pesos, retorno y riesgo de los portafolios de máximo Sharpe y de mínimo riesgo.
